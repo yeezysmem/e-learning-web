@@ -14,6 +14,7 @@ import remarkGfm from "remark-gfm";
 import { FileCode2, Bot, Play, Send } from "lucide-react";
 
 import { compileCode } from "@/actions/compile-code";
+import { monacoLanguage } from "@/lib/language";
 import EditorOutput from "./code-output";
 import PayWarning from "@/public/neetdopay.svg";
 
@@ -49,6 +50,7 @@ export default function AssistantForm({
   const [loading, setLoading] = useState(false);
   const [code, setCode] = useState(codeSnippet);
   const [output, setOutput] = useState("");
+  const editorLanguage = monacoLanguage(defaultLanguage);
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
 
@@ -137,64 +139,95 @@ export default function AssistantForm({
   }
 
   async function executeCode() {
-    if (!editorRef.current) return;
-    const currentCode = editorRef.current.getValue();
+    const currentCode = editorRef.current
+      ? editorRef.current.getValue()
+      : code;
+
+    if (!currentCode.trim()) {
+      toast.error("Please write some code before running it.");
+      return;
+    }
 
     try {
       setLoading(true);
+      setOutput("Running...");
+
       const result = await compileCode({
-        language: defaultLanguage.toLowerCase(),
+        language: defaultLanguage,
         files: [{ content: currentCode }],
       });
 
       if (result?.run?.output !== undefined) {
         setOutput(result.run.output);
-        toast.success("Code executed successfully!");
+        toast.success("Code executed!");
       } else {
         setOutput("No output returned.");
       }
     } catch {
-      toast.error("Failed to compile code");
+      setOutput("Execution error: unable to reach the code runner.");
+      toast.error("Failed to run code");
     } finally {
       setLoading(false);
     }
   }
 
   async function handleSendMessage() {
+    if (!editorRef.current) {
+      toast.error("Editor is still loading. Please try again.");
+      return;
+    }
+
+    const userCode = editorRef.current.getValue().trim();
+
+    if (!userCode) {
+      toast.error("Please write your solution before submitting.");
+      return;
+    }
+
     try {
       setLoading(true);
-      const userCode = editorRef.current ? editorRef.current.getValue().trim() : "";
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 
-      const response = await axios.post(
-        `${apiUrl}/api/generate-text/`,
-        {
-          prompt: taskCriteria || "Please give feedback on my code solution.",
-          user_code: userCode,
-        },
-        {
-          headers: { "Content-Type": "application/json" },
-        }
-      );
+      const response = await axios.post("/api/ai-check", {
+        chapterId,
+        courseId,
+        prompt: taskCriteria || "Please review my code solution.",
+        user_code: userCode,
+      });
 
-      const rawResponse = response.data.response;
-      const aiFeedback = extractTextContent(rawResponse);
+      const aiFeedback = extractTextContent(response.data?.response);
+
+      if (!aiFeedback.trim()) {
+        throw new Error("The AI mentor returned an empty response.");
+      }
 
       setResponseText(aiFeedback);
 
-      // Save user progress in DB
-      await axios.put(
-        `/api/courses/${courseId}/chapters/${chapterId}/progress`,
-        {
-          isCompleted: true,
-          explanation: aiFeedback,
-        }
+      // Save user progress separately so a database hiccup does not hide
+      // the AI feedback that was already generated.
+      try {
+        await axios.put(
+          `/api/courses/${courseId}/chapters/${chapterId}/progress`,
+          {
+            isCompleted: true,
+            explanation: aiFeedback,
+          }
+        );
+        toast.success("Solution checked & progress saved!");
+        router.refresh();
+      } catch (error) {
+        console.error("[SAVE_PROGRESS]", error);
+        toast.success("Solution checked! Progress could not be saved.");
+      }
+    } catch (error: any) {
+      const message =
+        error?.response?.data?.error ||
+        error?.message ||
+        "AI Mentor service unavailable";
+      console.error("[AI_CHECK]", error?.response?.data || error);
+      toast.error(message);
+      setResponseText(
+        `⚠️ **AI Mentor is unavailable right now.**\n\n${message}`
       );
-
-      toast.success("Solution submitted & progress saved!");
-      router.refresh();
-    } catch {
-      toast.error("AI Mentor service unavailable");
     } finally {
       setLoading(false);
     }
@@ -261,14 +294,14 @@ export default function AssistantForm({
         <div className="bg-[#1E1E1E] rounded-xl overflow-hidden border border-gray-800 flex flex-col h-full shadow-sm">
           <div className="bg-black/80 px-4 py-2.5 border-b border-gray-800 flex items-center justify-between">
             <span className="text-xs font-mono text-gray-300 uppercase">
-              {defaultLanguage} Environment
+              {editorLanguage} Environment
             </span>
           </div>
           <div className="flex-1">
             <Editor
               height="100%"
               theme="vs-dark"
-              defaultLanguage={defaultLanguage.toLowerCase()}
+              language={editorLanguage}
               defaultValue={code}
               onMount={handleEditorDidMount}
               onChange={handleEditorChange}

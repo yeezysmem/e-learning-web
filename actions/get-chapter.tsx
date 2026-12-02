@@ -36,7 +36,10 @@ export const getChapter = async ({
       where: {
         id: chapterId,
         isPublished: true,
-      }
+      },
+      include: {
+        programmingLanguage: true,
+      },
     });
 
     if (!chapter || !course) {

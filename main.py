@@ -21,7 +21,7 @@ app.add_middleware(
 )
 
 embeddings = GoogleGenerativeAIEmbeddings(
-    model="gemini-embedding-2-preview",
+    model=os.getenv("GEMINI_EMBEDDING_MODEL", "gemini-embedding-001"),
     google_api_key=os.getenv("GEMINI_API_KEY"),
 )
 
@@ -32,7 +32,7 @@ vectorstore = Chroma(
 retriever = vectorstore.as_retriever(search_kwargs={"k": 1})
 
 llm = ChatGoogleGenerativeAI(
-    model="gemini-3.6-flash",
+    model=os.getenv("GEMINI_MODEL", "gemini-3.6-flash"),
     google_api_key=os.getenv("GEMINI_API_KEY"),
     temperature=0.3
 )
@@ -49,20 +49,30 @@ system_prompt = (
 
 prompt_template = ChatPromptTemplate.from_messages([
     ("system", system_prompt),
-    ("human", "Student Code:\n```javascript\n{user_code}\n```\nQuestion: {prompt}")
+    ("human", "Student Code:\n```\n{user_code}\n```\nQuestion: {prompt}")
 ])
 
 class RAGPromptRequest(BaseModel):
     prompt: str
     user_code: str = ""
 
+@app.get("/health")
+async def health():
+    return {"status": "ok"}
+
 @app.post("/api/generate-text/")
 async def generate_text(request: RAGPromptRequest):
     try:
         search_query = f"{request.prompt} {request.user_code}"
-        docs = retriever.invoke(search_query)
+        try:
+            docs = retriever.invoke(search_query)
+        except Exception as retrieval_error:
+            # The vector index or embedding provider may be unavailable.
+            # AI feedback should still work with the lesson prompt alone.
+            print(f"[RAG_RETRIEVAL_WARNING] {retrieval_error}")
+            docs = []
         
-        context_text = docs[0].page_content if docs else "General JavaScript knowledge."
+        context_text = docs[0].page_content if docs else "General programming knowledge."
 
         formatted_prompt = prompt_template.format_messages(
             context=context_text,

@@ -127,7 +127,11 @@ const ChapterIdPage = async ({ params }: ChapterIdPageProps) => {
                 explanation={userProgress?.explanation || ""}
                 isLocked={isLocked}
                 taskDescription={chapter.taskDescription || ""}
-                defaultLanguage={chapter.programmingLanguageId || ""}
+                defaultLanguage={
+                  chapter.programmingLanguage?.name ||
+                  chapter.programmingLanguageId ||
+                  "javascript"
+                }
                 codeSnippet={chapter.codeSnippet || ""}
                 isCompleted={!!userProgress?.isCompleted}
                 languageVersion={chapter?.languageVersion || ""}
